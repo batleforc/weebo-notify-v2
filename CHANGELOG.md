@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.4.0](https://github.com/batleforc/weebo-notify-v2/compare/05a2dbc0ccf6e115173d4c18790cbf87233343e5..v0.4.0) - 2026-11-29
+#### Features
+- (**auth**) keep the web refresh token in localStorage - ([e14f83f](https://github.com/batleforc/weebo-notify-v2/commit/e14f83f02a2104ba99fcd713a956e5ffd5f374bf)) - Max Batleforc, Claude Opus 5.5
+#### Bug Fixes
+- (**auth**) grant offline_access on Authentik so sessions get a refresh token - ([05a2dbc](https://github.com/batleforc/weebo-notify-v2/commit/05a2dbc0ccf6e115173d4c18790cbf87233343e5)) - Max Batleforc, Claude Opus 5.5
+
+- - -
+
 ## [v0.3.4](https://github.com/batleforc/weebo-notify-v2/compare/0f8785ecd66791eace0069735b1ef5437c96dc1a..v0.3.4) - 2026-11-14
 #### Bug Fixes
 - (**image**) clear the release image scan (distroless zlib, nginx alpine packages) - ([0f8785e](https://github.com/batleforc/weebo-notify-v2/commit/0f8785ecd66791eace0069735b1ef5437c96dc1a)) - Max Batleforc, Claude Opus 5.5
