@@ -46,13 +46,13 @@ enrolled device, or sign out on it. A tab you just closed can stay listed for ab
 
 ## What the browser holds
 
-The access token stays in memory. The refresh token is in `sessionStorage`, which
-means it dies with the tab — and that it is readable by any script running on this
-origin. That is a deliberate trade, not an oversight, and
-[ADR-0020](/docs/adr/0020-where-the-refresh-token-lives-after-the-service-worker-plan-died)
-records what it rests on: the strict CSP below, a markdown path that never
-interprets raw HTML, refresh tokens that rotate on every use, and storage that dies
-with the tab. An XSS on this origin can already call the API as you with the
+The access token stays in memory. The refresh token is in `localStorage`, which
+means every tab shares it and it survives a browser restart — and that it is
+readable by any script running on this origin. That is a deliberate trade, not an
+oversight, and
+[ADR-0034](/docs/adr/0034-the-refresh-token-moves-to-localstorage) records what it
+rests on: the strict CSP below, a markdown path that never interprets raw HTML, and
+refresh tokens that rotate on every use. An XSS on this origin can already call the API as you with the
 in-memory token; what this adds is duration, and that is the part being accepted.
 
 The bundle ships a strict Content-Security-Policy of its own

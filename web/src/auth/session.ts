@@ -1,8 +1,8 @@
 /**
  * The session: the access token lives in memory only (§5.1). The refresh token
- * sits in `sessionStorage` in a browser (ADR-0020: accepted risk, relies on the
- * strict CSP, the markdown gates and refresh rotation) and in the OS vault on
- * desktop (§10bis.2, via `./credential`).
+ * sits in `localStorage` in a browser (ADR-0034: shared by every tab and kept
+ * across a browser restart; relies on the strict CSP, the markdown gates and
+ * refresh rotation) and in the OS vault on desktop (§10bis.2, via `./credential`).
  */
 
 import { defineStore } from "pinia";
@@ -38,6 +38,7 @@ export const redirectUri = isDesktop()
 
 const PENDING_KEY = "weebo-notify:pending-auth";
 const REFRESH_KEY = "weebo-notify:refresh-token";
+const REFRESH_LOCK = "weebo-notify:refresh";
 
 /** How long sign-out waits for the device revocation before going ahead anyway. */
 const LOGOUT_PUSH_TIMEOUT_MS = 3_000;
@@ -58,13 +59,14 @@ class TokenRefused extends Error {
 }
 
 /**
- * "Duplicate tab" copies `sessionStorage`, so two tabs share one single-use refresh
- * token. A rotating tab announces `{ from, to }`; tabs still holding `from` adopt `to`.
+ * Every tab shares one single-use refresh token: two redeeming it at once would
+ * have the provider refuse one, or revoke the whole family as a replay.
  */
-const rotations: BroadcastChannel | null =
-  typeof BroadcastChannel === "undefined"
-    ? null
-    : new BroadcastChannel("weebo-notify:refresh-rotation");
+function oneTabAtATime<T>(run: () => Promise<T>): Promise<T> {
+  return "locks" in navigator
+    ? navigator.locks.request(REFRESH_LOCK, run)
+    : run();
+}
 
 interface TokenResponse {
   access_token: string;
@@ -126,31 +128,15 @@ export const useSession = defineStore("session", () => {
     announcePresence(() => storedRefreshToken() !== null);
   }
 
-  if (rotations && !isDesktop()) {
-    rotations.onmessage = (
-      event: MessageEvent<{ from: string; to: string }>,
-    ) => {
-      if (sessionStorage.getItem(REFRESH_KEY) === event.data.from) {
-        sessionStorage.setItem(REFRESH_KEY, event.data.to);
-      }
-    };
-  }
-
   function storedRefreshToken(): string | null {
-    return isDesktop()
-      ? refreshToken.value
-      : sessionStorage.getItem(REFRESH_KEY);
+    return isDesktop() ? refreshToken.value : localStorage.getItem(REFRESH_KEY);
   }
 
   /** Vault write is not awaited: an unavailable keyring must not block sign-in (§9.3bis). */
   function persistRefreshToken(token: string): void {
     refreshToken.value = token;
     if (!isDesktop()) {
-      const previous = sessionStorage.getItem(REFRESH_KEY);
-      sessionStorage.setItem(REFRESH_KEY, token);
-      if (previous && previous !== token) {
-        rotations?.postMessage({ from: previous, to: token });
-      }
+      localStorage.setItem(REFRESH_KEY, token);
       return;
     }
     void saveCredential(token).catch((error: unknown) => {
@@ -204,7 +190,7 @@ export const useSession = defineStore("session", () => {
     expiresAt.value = 0;
     claims.value = null;
     refreshToken.value = null;
-    sessionStorage.removeItem(REFRESH_KEY);
+    localStorage.removeItem(REFRESH_KEY);
     sessionStorage.removeItem(PENDING_KEY);
     shareWithShell(null);
     // Drop the browser-wide push subscription only once no other tab is signed in
@@ -305,14 +291,20 @@ export const useSession = defineStore("session", () => {
       return refreshing;
     }
 
-    const token = storedRefreshToken();
-    if (!token) {
+    if (!storedRefreshToken()) {
       forget();
       expired.value = true;
       return null;
     }
 
-    refreshing = (async () => {
+    refreshing = oneTabAtATime(async () => {
+      // Read under the lock: the tab that held it may have rotated the token.
+      const token = storedRefreshToken();
+      if (!token) {
+        forget();
+        expired.value = true;
+        return null;
+      }
       try {
         const metadata = await discover();
         const tokens = await redeem(
@@ -337,10 +329,10 @@ export const useSession = defineStore("session", () => {
           expired.value = true;
         }
         return null;
-      } finally {
-        refreshing = null;
       }
-    })();
+    }).finally(() => {
+      refreshing = null;
+    });
 
     return refreshing;
   }

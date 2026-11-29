@@ -50,10 +50,10 @@ Authorization Code + PKCE, carried by the SPA (§5.1). The app never sees a
 credential: it sends the browser to the identity provider and comes back holding a
 token, which is what lets the server keep no session at all.
 
-The access token stays in memory. The refresh token sits in `sessionStorage` until
-the M3 service worker can hold it — a stated gap against §5.1, with its reasoning and
-its cost written down in
-[ADR-0016](/docs/adr/0016-where-the-web-client-keeps-its-tokens).
+The access token stays in memory. The refresh token sits in `localStorage`, shared
+by every tab, which redeem it one at a time under a Web Lock — a stated gap against
+§5.1, with its reasoning and its cost written down in
+[ADR-0034](/docs/adr/0034-the-refresh-token-moves-to-localstorage).
 
 Claims decoded from the id token decide what to *draw* — a display name, a
 group-gated menu item — and never what is allowed. The server re-validates against

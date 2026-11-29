@@ -1,0 +1,42 @@
+---
+title: ADR-0034 — The refresh token moves to localStorage
+description: A session that dies with the tab made the web client unusable. The refresh token moves to localStorage, shared by every tab and kept across a browser restart; the tabs take turns redeeming it.
+---
+
+Status: **accepted** (2026-11-29) · Supersedes: [ADR-0020](/docs/adr/0020-where-the-refresh-token-lives-after-the-service-worker-plan-died) · Superseded by: —
+
+## Context
+
+[ADR-0020](/docs/adr/0020-where-the-refresh-token-lives-after-the-service-worker-plan-died)
+kept the refresh token in `sessionStorage` and counted "closing the tab ends it" as
+one of its four mitigations. In use that mitigation is the problem: every new tab,
+every browser restart, every permalink opened from a CI log is a fresh sign-in. For
+a notification inbox meant to stay open in the background, the session was too
+short to be usable.
+
+## Decision
+
+**The refresh token lives in `localStorage`.** Every tab of the browser shares it,
+and it survives a restart until it expires at the provider (30 days in the dev
+Authentik) or someone signs out.
+
+Because the token is single-use and now shared, **tabs redeem it one at a time**
+under a Web Lock (`navigator.locks`, `weebo-notify:refresh`), re-reading it once the
+lock is theirs. Without that, two tabs refreshing together would spend the same
+token twice and the provider would refuse one — or revoke the whole family as a
+replay. The `BroadcastChannel` that handed rotations to a duplicated tab is gone:
+the storage itself is shared now.
+
+Signing out in one tab removes the token for all of them; the other tabs keep their
+in-memory access token until it expires (15 minutes), then show "signed out".
+
+## Consequences
+
+- The exposure ADR-0020 accepted is wider: an XSS that reads the token gets one that
+  outlives the browser session, not just the tab. Mitigations 1–3 of ADR-0020 (the
+  strict CSP, the gated markdown path, rotation on every use) still hold and are now
+  the whole of the defence; mitigation 4 is given up on purpose.
+- ADR-0020's reopening triggers carry over unchanged, as does option C (an
+  `httpOnly` cookie) as the way out if they fire.
+- The access token still never leaves memory. The desktop shell is unaffected
+  ([ADR-0024](/docs/adr/0024-the-desktop-shell-keeps-its-refresh-token-in-the-os-vault)).

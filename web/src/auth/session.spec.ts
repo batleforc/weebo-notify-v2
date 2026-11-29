@@ -95,7 +95,7 @@ describe("session — where the refresh token rests", () => {
   });
 
   describe("in the shell", () => {
-    it("resumes from the vault across a restart, and never touches sessionStorage", async () => {
+    it("resumes from the vault across a restart, and never touches localStorage", async () => {
       credential.load.mockResolvedValue("refresh-1");
       const store = await session(true);
 
@@ -104,7 +104,7 @@ describe("session — where the refresh token rests", () => {
       expect(credential.load).toHaveBeenCalled();
       // Rotation (§5.1): what the provider handed back replaces what was stored.
       expect(credential.save).toHaveBeenCalledWith("refresh-2");
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBeNull();
+      expect(localStorage.getItem(REFRESH_KEY)).toBeNull();
     });
 
     it("has no session to resume when the vault holds nothing", async () => {
@@ -232,13 +232,13 @@ describe("session — where the refresh token rests", () => {
   });
 
   describe("in a browser", () => {
-    it("keeps using sessionStorage and never calls a Tauri command", async () => {
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+    it("keeps using localStorage and never calls a Tauri command", async () => {
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       const store = await session(false);
 
       expect(await store.restore()).toBe(true);
 
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBe("refresh-2");
+      expect(localStorage.getItem(REFRESH_KEY)).toBe("refresh-2");
       expect(credential.load).not.toHaveBeenCalled();
       expect(credential.save).not.toHaveBeenCalled();
       // There is no Rust half in a browser to hand anything to.
@@ -246,7 +246,7 @@ describe("session — where the refresh token rests", () => {
     });
 
     it("keeps the refresh token through a network failure", async () => {
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       vi.stubGlobal(
         "fetch",
         vi.fn(async () => {
@@ -259,11 +259,11 @@ describe("session — where the refresh token rests", () => {
       // request tries the refresh again.
       expect(await store.restore()).toBe(true);
       expect(store.expired).toBe(false);
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBe("refresh-1");
+      expect(localStorage.getItem(REFRESH_KEY)).toBe("refresh-1");
     });
 
     it("keeps it through a provider error that is not a refusal", async () => {
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       vi.stubGlobal(
         "fetch",
         vi.fn(async () => new Response("down", { status: 503 })),
@@ -271,7 +271,7 @@ describe("session — where the refresh token rests", () => {
       const store = await session(false);
 
       expect(await store.refresh()).toBeNull();
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBe("refresh-1");
+      expect(localStorage.getItem(REFRESH_KEY)).toBe("refresh-1");
     });
 
     /** The provider refuses every refresh: the session dies without a sign-out. */
@@ -320,13 +320,13 @@ describe("session — where the refresh token rests", () => {
 
     it("ends the session when the provider refuses the token", async () => {
       fakeChannels();
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       refuseRefresh();
       const store = await session(false);
 
       expect(await store.refresh()).toBeNull();
       expect(store.expired).toBe(true);
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBeNull();
+      expect(localStorage.getItem(REFRESH_KEY)).toBeNull();
       // The only signed-in tab is gone: nothing else can revoke this browser's
       // push, so it is dropped locally (the push service's `410` does the rest).
       await vi.waitFor(() => expect(push.dropLocalPush).toHaveBeenCalled());
@@ -341,7 +341,7 @@ describe("session — where the refresh token rests", () => {
         heard.push(event.data);
         if (event.data === "ping") peer.postMessage("pong");
       };
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       refuseRefresh();
       const store = await session(false);
 
@@ -355,7 +355,7 @@ describe("session — where the refresh token rests", () => {
     it("falls back to a localStorage heartbeat without BroadcastChannel", async () => {
       vi.stubGlobal("BroadcastChannel", undefined);
       localStorage.setItem("weebo-notify:presence:peer", String(Date.now()));
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       refuseRefresh();
       const store = await session(false);
 
@@ -366,13 +366,13 @@ describe("session — where the refresh token rests", () => {
       // A heartbeat gone stale is a tab that crashed, not one signed in.
       localStorage.clear(); // the first store's own beat, a "tab" of its own here
       localStorage.setItem("weebo-notify:presence:peer", "1");
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       await (await session(false)).refresh();
       await vi.waitFor(() => expect(push.dropLocalPush).toHaveBeenCalled());
     });
 
     it("tears push down on an explicit sign-out", async () => {
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       const store = await session(false);
       await store.restore();
 
@@ -383,44 +383,51 @@ describe("session — where the refresh token rests", () => {
       await vi.waitFor(() => expect(push.dropLocalPush).toHaveBeenCalled());
     });
 
-    it("hands a rotated token to a duplicated tab holding the old one", async () => {
-      // "Duplicate tab" copies sessionStorage, so both tabs hold refresh-1.
-      const channels: { onmessage: ((e: MessageEvent) => void) | null }[] = [];
-      vi.stubGlobal(
-        "BroadcastChannel",
-        class {
-          onmessage: ((e: MessageEvent) => void) | null = null;
-          constructor() {
-            channels.push(this);
-          }
-          postMessage(data: unknown) {
-            for (const other of channels) {
-              if (other !== this) {
-                other.onmessage?.({ data } as MessageEvent);
-              }
-            }
-          }
+    it("lets one tab at a time redeem the shared refresh token", async () => {
+      // A serialising stand-in for the Web Locks API, which jsdom lacks.
+      let queue: Promise<unknown> = Promise.resolve();
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        locks: {
+          request: (_name: string, run: () => Promise<unknown>) => {
+            const turn = queue.then(run);
+            queue = turn.catch(() => undefined);
+            return turn;
+          },
         },
-      );
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
-      const store = await session(false);
-      // The twin tab: another module instance whose storage still says refresh-1.
-      const twin = channels.length;
-      await session(false);
-      const received: unknown[] = [];
-      const channel = channels[twin];
-      if (!channel) {
-        throw new Error("the twin tab opened no channel");
-      }
-      const original = channel.onmessage;
-      channel.onmessage = (event) => {
-        received.push(event.data);
-        original?.(event);
-      };
+      });
+      // A rotating provider that refuses a token already spent.
+      let current = 1;
+      vi.mocked(fetch).mockImplementation(async (_url, init) => {
+        const sent = new URLSearchParams(String(init?.body)).get(
+          "refresh_token",
+        );
+        if (sent !== `refresh-${current}`) {
+          return new Response('{"error":"invalid_grant"}', { status: 400 });
+        }
+        current += 1;
+        return new Response(
+          JSON.stringify({
+            access_token: `access-${current}`,
+            refresh_token: `refresh-${current}`,
+            token_type: "Bearer",
+            expires_in: 900,
+          }),
+          { status: 200 },
+        );
+      });
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
+      const tab = await session(false);
+      const other = await session(false);
 
-      await store.refresh();
+      const [first, second] = await Promise.all([
+        tab.refresh(),
+        other.refresh(),
+      ]);
 
-      expect(received).toEqual([{ from: "refresh-1", to: "refresh-2" }]);
+      expect([first, second]).toEqual(["access-2", "access-3"]);
+      expect(localStorage.getItem(REFRESH_KEY)).toBe("refresh-3");
+      expect(tab.expired || other.expired).toBe(false);
     });
 
     it("revokes the refresh token at the provider on sign-out", async () => {
@@ -428,7 +435,7 @@ describe("session — where the refresh token rests", () => {
         token_endpoint: "https://idp.test/token",
         revocation_endpoint: "https://idp.test/revoke",
       };
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       const store = await session(false);
       await store.restore(); // rotates to refresh-2
 
@@ -441,7 +448,7 @@ describe("session — where the refresh token rests", () => {
       const body = new URLSearchParams(String(revocation?.[1]?.body));
       expect(body.get("token")).toBe("refresh-2");
       expect(body.get("token_type_hint")).toBe("refresh_token");
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBeNull();
+      expect(localStorage.getItem(REFRESH_KEY)).toBeNull();
     });
 
     it("signs out anyway when the revocation fails", async () => {
@@ -450,13 +457,13 @@ describe("session — where the refresh token rests", () => {
         revocation_endpoint: "https://idp.test/revoke",
       };
       vi.spyOn(console, "warn").mockImplementation(() => {});
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       const store = await session(false);
       vi.mocked(fetch).mockRejectedValue(new TypeError("offline"));
 
       await store.logout();
 
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBeNull();
+      expect(localStorage.getItem(REFRESH_KEY)).toBeNull();
     });
 
     it("lets a forged callback neither cancel the sign-in nor speak", async () => {
@@ -485,14 +492,14 @@ describe("session — where the refresh token rests", () => {
     });
 
     it("does not reach for the vault on sign-out either", async () => {
-      sessionStorage.setItem(REFRESH_KEY, "refresh-1");
+      localStorage.setItem(REFRESH_KEY, "refresh-1");
       const store = await session(false);
       await store.restore();
 
       await store.logout();
 
       expect(credential.clear).not.toHaveBeenCalled();
-      expect(sessionStorage.getItem(REFRESH_KEY)).toBeNull();
+      expect(localStorage.getItem(REFRESH_KEY)).toBeNull();
     });
   });
 });

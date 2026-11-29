@@ -1,8 +1,8 @@
 /**
  * "Is any other tab of this browser still signed in?"
  *
- * The session is per tab (`sessionStorage`, ADR-0020) but the push subscription
- * and the enrolled device are per browser (`lib/push`). When a tab's session dies
+ * The refresh token is shared by every tab (`localStorage`, ADR-0034), and so
+ * are the push subscription and the enrolled device (`lib/push`). When a session dies
  * without a sign-out — a refresh refused with `invalid_grant` — the subscription
  * must outlive it only if some other tab still has a session riding on it.
  * Otherwise nothing is left to revoke it, and notifications keep landing on a
