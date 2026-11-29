@@ -188,6 +188,9 @@ entries:
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, openid]]
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, profile]]
         - !Find [authentik_providers_oauth2.scopemapping, [scope_name, email]]
+        # Without this mapping Authentik drops `offline_access` silently and issues no
+        # refresh token: the web session then dies with the 15-minute access token.
+        - !Find [authentik_providers_oauth2.scopemapping, [scope_name, offline_access]]
         - !KeyOf scope-groups
       redirect_uris:
         - matching_mode: strict

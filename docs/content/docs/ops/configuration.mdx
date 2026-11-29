@@ -293,6 +293,11 @@ unset list is empty: every login then fails with `invalid_grant` and the server 
 says `Invalid grant_type for provider`. `dev/authentik/blueprints/weebo-notify.yaml` is
 a working example; its `password` grant is there for the compatibility tests only.
 
+The client asks for `offline_access` to get a refresh token, and the provider must
+grant it: on Authentik, add the `offline_access` scope mapping to the provider's
+property mappings. Without it no refresh token comes back, and every session ends
+with its access token (15 minutes in the example).
+
 The desktop app needs two more things from an instance it can be pointed at
 (RFC 0001): the provider registers `http://127.0.0.1:1420/auth/callback` as a
 redirect URI for the same client (the app signs in through the system browser and
